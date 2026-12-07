@@ -94,9 +94,12 @@ export class HomeWorld {
   private stickInput = { x: 0, y: 0 };
   private flyVertInput: -1 | 0 | 1 = 0;
 
-  // 鼠标射线与镜头拖拽判断
+  // 鼠标射线与镜头拖拽/双指缩放状态
   private readonly raycaster = new THREE.Raycaster();
   private readonly pointer = new THREE.Vector2();
+  private readonly activeTouches = new Map<number, { x: number; y: number }>();
+  private lastPinchDist: number | null = null;
+  private isPinching = false;
   private pointerDownPos = { x: 0, y: 0 };
   private pointerMoved = false;
   private isRightDrag = false;
@@ -750,7 +753,9 @@ export class HomeWorld {
       this.fpPos.z = THREE.MathUtils.clamp(this.fpPos.z, -15, 15);
       this.fpPos.y = THREE.MathUtils.clamp(this.fpPos.y, 1.1, 14);
 
-      if (document.pointerLockElement === this.canvas) {
+      // 锁定鼠标或触屏设备：每帧实时以屏幕正中央十字准星更新放置预览与高亮框（所见即所得！）
+      const isCoarse = window.matchMedia('(pointer: coarse)').matches;
+      if (document.pointerLockElement === this.canvas || isCoarse) {
         this.updateHoverPreview(window.innerWidth * 0.5, window.innerHeight * 0.5);
       }
       return { state: 'idle', speed: 0 };
@@ -1094,6 +1099,20 @@ export class HomeWorld {
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (!this.active || this.inventoryOpen) return;
+
+      // 多指触控追踪（支持家园游玩模式双指捏合缩放，且不干扰左下角摇杆/右下角跳跃）
+      if (e.pointerType === 'touch') {
+        this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouches.size >= 2) {
+          this.isPinching = true;
+          this.pointerMoved = true;
+          this.clearLongPress();
+          const pts = Array.from(this.activeTouches.values());
+          this.lastPinchDist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          return;
+        }
+      }
+
       this.pointerDownPos = { x: e.clientX, y: e.clientY };
       this.lastPointer = { x: e.clientX, y: e.clientY };
       this.pointerMoved = false;
@@ -1123,15 +1142,13 @@ export class HomeWorld {
         this.isRightDrag = true;
       } else if (e.button === 0) {
         this.isLeftDrag = true;
-        // 移动端触屏编辑模式：长按 >= 420ms 销毁（MC PE 经典手感！）
+        // 移动端触屏编辑模式：长按 >= 420ms 销毁屏幕正中央准星所指方块（所见即所得！）
         if (this.editing && e.pointerType === 'touch') {
-          const tx = e.clientX;
-          const ty = e.clientY;
           this.clearLongPress();
           this.longPressTimer = window.setTimeout(() => {
-            if (!this.pointerMoved && this.isLeftDrag && this.editing) {
+            if (!this.pointerMoved && !this.isPinching && this.isLeftDrag && this.editing) {
               this.longPressFired = true;
-              this.destroyAt(tx, ty);
+              this.destroyAt(window.innerWidth * 0.5, window.innerHeight * 0.5);
               if (navigator.vibrate) navigator.vibrate(25);
             }
           }, 420);
@@ -1142,12 +1159,29 @@ export class HomeWorld {
     window.addEventListener('pointermove', (e) => {
       if (!this.active) return;
 
+      // 双指捏合缩放家园镜头
+      if (e.pointerType === 'touch' && this.activeTouches.has(e.pointerId)) {
+        this.activeTouches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (this.activeTouches.size >= 2 && !this.editing) {
+          const pts = Array.from(this.activeTouches.values());
+          const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+          if (this.lastPinchDist !== null) {
+            const delta = this.lastPinchDist - dist;
+            this.camDist = THREE.MathUtils.clamp(this.camDist + delta * 0.032, 5.5, 22);
+          }
+          this.lastPinchDist = dist;
+          return;
+        }
+      }
+
       // Pointer Lock 沉浸第一人称鼠标转向
       if (this.editing && document.pointerLockElement === this.canvas) {
         this.fpYaw -= e.movementX * 0.0024;
         this.fpPitch = THREE.MathUtils.clamp(this.fpPitch - e.movementY * 0.0024, -1.35, 1.35);
         return;
       }
+
+      if (this.isPinching) return;
 
       const dx = e.clientX - this.lastPointer.x;
       const dy = e.clientY - this.lastPointer.y;
@@ -1172,7 +1206,17 @@ export class HomeWorld {
       }
     });
 
-    window.addEventListener('pointerup', (e) => {
+    const handlePointerEnd = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') {
+        this.activeTouches.delete(e.pointerId);
+        if (this.activeTouches.size < 2) {
+          this.lastPinchDist = null;
+        }
+        if (this.activeTouches.size === 0) {
+          this.isPinching = false;
+        }
+      }
+
       if (!this.active) return;
       this.clearLongPress();
 
@@ -1182,27 +1226,32 @@ export class HomeWorld {
 
       const wasRight = this.isRightDrag;
       const wasLeft = this.isLeftDrag;
-      this.isRightDrag = false;
-      this.isLeftDrag = false;
+      if (this.activeTouches.size === 0) {
+        this.isRightDrag = false;
+        this.isLeftDrag = false;
+      }
 
-      if (!this.pointerMoved && !this.longPressFired) {
+      if (!this.pointerMoved && !this.longPressFired && !this.isPinching) {
         if (!this.editing) {
           // 游玩模式下无论左键还是右键点击床/沙发，都能直接躺下或坐下！
           if (wasLeft || wasRight) this.handlePlayModeClick(e.clientX, e.clientY);
           return;
         }
         // 第一人称编辑模式：
-        // - 移动端触屏：短按点击 = 放置（长按已在上方触发销毁）
-        // - 桌面端鼠标：左键 = 销毁，右键 = 放置（严格 MC 逻辑！）
+        // - 移动端触屏：短按点击 = 精准放置到屏幕中央十字准星位置！
+        // - 桌面端鼠标：左键 = 销毁，右键 = 放置
         if (e.pointerType === 'touch') {
-          this.placeAt(e.clientX, e.clientY);
+          this.placeAt(window.innerWidth * 0.5, window.innerHeight * 0.5);
         } else if (wasLeft) {
           this.destroyAt(e.clientX, e.clientY);
         } else if (wasRight) {
           this.placeAt(e.clientX, e.clientY);
         }
       }
-    });
+    };
+
+    window.addEventListener('pointerup', handlePointerEnd);
+    window.addEventListener('pointercancel', handlePointerEnd);
 
     this.canvas.addEventListener(
       'wheel',

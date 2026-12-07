@@ -64,11 +64,13 @@ export class UIManager {
   private mode: AppMode = 'home';
   private muted = false;
 
-  // 家园 9 格快捷栏 + E 键背包 + 数据弹窗状态
+  // 家园 9 格快捷栏 + E 键背包 + 数据弹窗 + 竖屏横屏提醒状态
   private isEditingHome = false;
   private inventoryOpen = false;
   private dataModalOpen = false;
   private confirmClearStep = false;
+  private portraitDismissed = false;
+  private isPortraitMobile = false;
   private inventoryFilter: 'all' | HomeItemCategory = 'all';
   private hotbar: string[] = [...DEFAULT_HOTBAR];
   private activeSlot = 0;
@@ -89,7 +91,24 @@ export class UIManager {
     this.fxLayer.style.pointerEvents = 'none';
     document.body.appendChild(this.fxLayer);
 
+    this.checkOrientation();
+    window.addEventListener('resize', () => this.checkOrientation());
+    window.addEventListener('orientationchange', () => this.checkOrientation());
+
     this.render();
+  }
+
+  private checkOrientation(): void {
+    const isCoarse = window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+    const next = isCoarse && window.innerHeight > window.innerWidth && window.innerWidth < 900;
+    if (next !== this.isPortraitMobile) {
+      this.isPortraitMobile = next;
+      if (!next) {
+        // 已转为横屏后重置提醒状态
+        this.portraitDismissed = false;
+      }
+      this.render();
+    }
   }
 
   private loadHotbar(): string[] {
@@ -271,6 +290,68 @@ export class UIManager {
     if (this.dataModalOpen) {
       this.renderDataModal();
     }
+
+    if (this.isPortraitMobile && !this.portraitDismissed) {
+      this.renderLandscapePrompt();
+    }
+  }
+
+  private renderLandscapePrompt(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'inventory-backdrop ui-interactive';
+    backdrop.style.zIndex = '40';
+
+    const modal = document.createElement('div');
+    modal.className = 'inventory-modal';
+    modal.style.maxWidth = '330px';
+    modal.style.textAlign = 'center';
+
+    const icon = document.createElement('div');
+    icon.style.fontSize = '42px';
+    icon.textContent = '📱↻';
+
+    const title = document.createElement('div');
+    title.className = 'wardrobe-title';
+    title.textContent = '建议切换为横屏游玩';
+
+    const tip = document.createElement('div');
+    tip.className = 'inventory-tip';
+    tip.textContent = '横屏下视野更宽广，摇杆、跳跃与第一人称建造操作更顺手！';
+
+    const landscapeBtn = document.createElement('button');
+    landscapeBtn.className = 'btn btn-primary';
+    landscapeBtn.style.padding = '12px 18px';
+    landscapeBtn.textContent = '🔄 一键全屏横屏';
+    landscapeBtn.onclick = async () => {
+      try {
+        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+        if (ori && typeof ori.lock === 'function') {
+          await ori.lock('landscape');
+        }
+        this.portraitDismissed = true;
+        this.render();
+      } catch {
+        this.showBubble('请开启系统自动旋转并将手机横过来 📱', window.innerWidth * 0.5, window.innerHeight * 0.28);
+        this.portraitDismissed = true;
+        this.render();
+      }
+    };
+
+    const skipBtn = document.createElement('button');
+    skipBtn.className = 'btn btn-soft';
+    skipBtn.style.padding = '10px 14px';
+    skipBtn.textContent = '暂时竖屏继续';
+    skipBtn.onclick = () => {
+      this.portraitDismissed = true;
+      this.render();
+    };
+
+    modal.append(icon, title, tip, landscapeBtn, skipBtn);
+    backdrop.append(modal);
+    this.root.append(backdrop);
   }
 
   private renderDataModal(): void {
@@ -405,12 +486,24 @@ export class UIManager {
       const jumpBtn = document.createElement('button');
       jumpBtn.className = 'pad-btn';
       jumpBtn.innerHTML = `<span style="font-size:18px">🦘</span><span>跳跃</span>`;
-      jumpBtn.onclick = () => this.handlers.onJump();
+      // 使用 pointerdown 即时响应，确保左手拖动摇杆时右手可同时起跳（真多点触控！）
+      jumpBtn.onpointerdown = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        jumpBtn.classList.add('active');
+        this.handlers.onJump();
+      };
+      const releaseJump = () => jumpBtn.classList.remove('active');
+      jumpBtn.onpointerup = releaseJump;
+      jumpBtn.onpointercancel = releaseJump;
+      jumpBtn.onpointerleave = releaseJump;
 
       const sneakBtn = document.createElement('button');
       sneakBtn.className = 'pad-btn';
       sneakBtn.innerHTML = `<span style="font-size:18px">🥷</span><span>潜行</span>`;
-      sneakBtn.onpointerdown = () => {
+      sneakBtn.onpointerdown = (e) => {
+        e.stopPropagation();
+        e.preventDefault();
         sneakBtn.classList.add('active');
         this.handlers.onSneakChange(true);
       };
@@ -419,6 +512,7 @@ export class UIManager {
         this.handlers.onSneakChange(false);
       };
       sneakBtn.onpointerup = releaseSneak;
+      sneakBtn.onpointercancel = releaseSneak;
       sneakBtn.onpointerleave = releaseSneak;
 
       pad.append(jumpBtn, sneakBtn);
@@ -437,6 +531,7 @@ export class UIManager {
       upBtn.innerHTML = `<span style="font-size:18px">⬆</span><span>上升</span>`;
       upBtn.onpointerdown = (e) => {
         e.stopPropagation();
+        e.preventDefault();
         upBtn.classList.add('active');
         this.handlers.onFlyVertical(1);
       };
@@ -445,6 +540,7 @@ export class UIManager {
         this.handlers.onFlyVertical(0);
       };
       upBtn.onpointerup = stopUp;
+      upBtn.onpointercancel = stopUp;
       upBtn.onpointerleave = stopUp;
 
       const downBtn = document.createElement('button');
@@ -452,6 +548,7 @@ export class UIManager {
       downBtn.innerHTML = `<span style="font-size:18px">⬇</span><span>下降</span>`;
       downBtn.onpointerdown = (e) => {
         e.stopPropagation();
+        e.preventDefault();
         downBtn.classList.add('active');
         this.handlers.onFlyVertical(-1);
       };
@@ -460,6 +557,7 @@ export class UIManager {
         this.handlers.onFlyVertical(0);
       };
       downBtn.onpointerup = stopDown;
+      downBtn.onpointercancel = stopDown;
       downBtn.onpointerleave = stopDown;
 
       flyPad.append(upBtn, downBtn);
