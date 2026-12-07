@@ -290,3 +290,12 @@ function bootstrap(): void {
 }
 
 bootstrap();
+
+// 注册轻量 Service Worker，支持 PWA 安装到桌面（粉红兔子图标 + 全屏横屏启动）
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {
+      // 忽略本地非 HTTPS 调试环境注册失败
+    });
+  });
+}

@@ -403,6 +403,71 @@ body,
   flex: 1;
 }
 
+.wardrobe-actions-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 手机横屏矮屏专属衣橱适配（彻底解决中间物品网格被挤扁！） */
+@media (max-height: 540px) {
+  .wardrobe-panel {
+    top: 62px;
+    bottom: 10px;
+    right: 10px;
+    left: auto;
+    width: min(49vw, 370px);
+    max-height: none;
+    transform: none;
+    padding: 10px 12px;
+    gap: 6px;
+    border-radius: 20px;
+  }
+  .wardrobe-title {
+    font-size: 15px;
+  }
+  .wardrobe-tabs {
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
+  }
+  .tab-btn {
+    padding: 5px 2px;
+    font-size: 11px;
+    border-radius: 8px;
+  }
+  .wardrobe-grid {
+    flex: 1;
+    min-height: 0;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+  }
+  .item-card {
+    padding: 6px 4px;
+    border-radius: 12px;
+    gap: 2px;
+  }
+  .item-icon {
+    font-size: 18px;
+  }
+  .item-label {
+    font-size: 11px;
+  }
+  .wardrobe-actions-bar {
+    flex-direction: row;
+    gap: 5px;
+  }
+  .wardrobe-actions-bar .wardrobe-footer {
+    flex: 1;
+    gap: 5px;
+  }
+  .wardrobe-actions-bar .btn {
+    padding: 7px 4px;
+    font-size: 11px;
+    border-radius: 10px;
+    white-space: nowrap;
+  }
+}
+
 /* MC 风格 9 格快捷栏 */
 .mc-hotbar-wrap {
   position: absolute;

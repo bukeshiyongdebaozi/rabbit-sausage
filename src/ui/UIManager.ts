@@ -56,6 +56,11 @@ const DEFAULT_HOTBAR: string[] = [
   'lamp',
 ];
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export class UIManager {
   private readonly root: HTMLElement;
   private readonly handlers: UIHandlers;
@@ -64,10 +69,13 @@ export class UIManager {
   private mode: AppMode = 'home';
   private muted = false;
 
-  // 家园 9 格快捷栏 + E 键背包 + 数据弹窗 + 竖屏横屏提醒状态
+  // 家园 9 格快捷栏 + E 键背包 + 弹窗状态
   private isEditingHome = false;
   private inventoryOpen = false;
   private dataModalOpen = false;
+  private helpModalOpen = false;
+  private installModalOpen = false;
+  private deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
   private confirmClearStep = false;
   private portraitDismissed = false;
   private isPortraitMobile = false;
@@ -94,6 +102,11 @@ export class UIManager {
     this.checkOrientation();
     window.addEventListener('resize', () => this.checkOrientation());
     window.addEventListener('orientationchange', () => this.checkOrientation());
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      this.deferredInstallPrompt = e as BeforeInstallPromptEvent;
+      this.render();
+    });
 
     this.render();
   }
@@ -255,12 +268,54 @@ export class UIManager {
       }
     }
 
+    const helpBtn = document.createElement('button');
+    helpBtn.className = 'icon-btn';
+    helpBtn.title = '操作指南';
+    helpBtn.textContent = '❓';
+    helpBtn.onclick = () => {
+      this.helpModalOpen = !this.helpModalOpen;
+      this.dataModalOpen = false;
+      this.installModalOpen = false;
+      this.render();
+    };
+    rightControls.append(helpBtn);
+
+    // 下载/安装到桌面软件按钮（PWA）
+    const isStandalone =
+      window.matchMedia('(display-mode: fullscreen)').matches ||
+      window.matchMedia('(display-mode: standalone)').matches;
+    if (!isStandalone) {
+      const installBtn = document.createElement('button');
+      installBtn.className = 'icon-btn';
+      installBtn.title = '下载到桌面（粉红兔子图标）';
+      installBtn.textContent = '📲';
+      installBtn.onclick = async () => {
+        if (this.deferredInstallPrompt) {
+          await this.deferredInstallPrompt.prompt();
+          const res = await this.deferredInstallPrompt.userChoice;
+          if (res.outcome === 'accepted') {
+            this.showBubble('正在安装到桌面 ✓', window.innerWidth * 0.5, 130);
+            this.deferredInstallPrompt = null;
+          }
+          this.render();
+        } else {
+          this.installModalOpen = true;
+          this.helpModalOpen = false;
+          this.dataModalOpen = false;
+          this.render();
+        }
+      };
+      rightControls.append(installBtn);
+    }
+
     const dataBtn = document.createElement('button');
     dataBtn.className = 'icon-btn';
     dataBtn.title = '存档管理（导出/导入/清除）';
     dataBtn.textContent = '⚙️';
     dataBtn.onclick = () => {
       this.dataModalOpen = !this.dataModalOpen;
+      this.helpModalOpen = false;
+      this.installModalOpen = false;
       this.confirmClearStep = false;
       this.render();
     };
@@ -291,37 +346,152 @@ export class UIManager {
       this.renderDataModal();
     }
 
+    if (this.helpModalOpen) {
+      this.renderHelpModal();
+    }
+
+    if (this.installModalOpen) {
+      this.renderInstallModal();
+    }
+
     if (this.isPortraitMobile && !this.portraitDismissed) {
       this.renderLandscapePrompt();
     }
+  }
+
+  private renderHelpModal(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'inventory-backdrop ui-interactive';
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) {
+        this.helpModalOpen = false;
+        this.render();
+      }
+    };
+
+    const modal = document.createElement('div');
+    modal.className = 'inventory-modal';
+    modal.style.maxWidth = '420px';
+
+    const header = document.createElement('div');
+    header.className = 'wardrobe-header';
+    const title = document.createElement('div');
+    title.className = 'wardrobe-title';
+    title.textContent = '❓ 操作指南';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'icon-btn';
+    closeBtn.style.width = '34px';
+    closeBtn.style.height = '34px';
+    closeBtn.style.fontSize = '15px';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => {
+      this.helpModalOpen = false;
+      this.render();
+    };
+    header.append(title, closeBtn);
+
+    const list = document.createElement('div');
+    list.style.display = 'flex';
+    list.style.flexDirection = 'column';
+    list.style.gap = '10px';
+    list.style.fontSize = '13px';
+    list.style.lineHeight = '1.6';
+    list.style.color = '#334155';
+    list.style.overflowY = 'auto';
+    list.innerHTML = `
+      <div><strong>🏠 家园游玩：</strong>WASD 或左下摇杆走动 · 空格/🦘跳跃 · Shift/🥷潜行 · 拖拽旋转视角 · 滚轮/双指缩放 · 点击床躺平 · 点击沙发/椅子/豆袋/浴缸坐下 · 点击兔子互动</div>
+      <div><strong>🛠 第一人称建造：</strong>WASD/摇杆飞行 · 空格/⬆上升 · Shift/⬇下降 · 桌面左键销毁 / 右键放置 · 手机点击准星放置 / 长按销毁 · 滚轮或 1~9 切快捷栏 · E 或 🎒 打开背包 · R 旋转家具 · ESC 显示鼠标</div>
+      <div><strong>🫧 捏捏甩兔肠：</strong>按住兔子任意部位拖拽揉捏拉扯 · 左右猛甩触发甩兔肠 · 拖拽空白处旋转视角</div>
+    `;
+
+    modal.append(header, list);
+    backdrop.append(modal);
+    this.root.append(backdrop);
+  }
+
+  private renderInstallModal(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'inventory-backdrop ui-interactive';
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) {
+        this.installModalOpen = false;
+        this.render();
+      }
+    };
+
+    const modal = document.createElement('div');
+    modal.className = 'inventory-modal';
+    modal.style.maxWidth = '370px';
+    modal.style.textAlign = 'center';
+
+    const icon = document.createElement('img');
+    icon.src = '/icons/icon-192.png';
+    icon.alt = '肥美兔子';
+    icon.style.width = '76px';
+    icon.style.height = '76px';
+    icon.style.borderRadius = '18px';
+    icon.style.margin = '0 auto';
+    icon.style.boxShadow = '0 8px 20px rgba(255, 124, 147, 0.35)';
+
+    const title = document.createElement('div');
+    title.className = 'wardrobe-title';
+    title.textContent = '📲 安装「肥美兔子」到桌面';
+
+    const tip = document.createElement('div');
+    tip.className = 'inventory-tip';
+    tip.style.textAlign = 'left';
+    tip.style.lineHeight = '1.65';
+    tip.innerHTML = `
+      安装后桌面会生成粉红兔子图标，打开即<strong>全屏强制横屏</strong>独立运行：<br/>
+      • <strong>安卓 Chrome / Edge</strong>：点浏览器右上角菜单 <code>⋮</code> → <strong>「添加到主屏幕 / 安装应用」</strong><br/>
+      • <strong>iPhone Safari</strong>：点底部中间 <strong>「分享」</strong> 按钮 → <strong>「添加到主屏幕」</strong><br/>
+      • <strong>电脑 Chrome / Edge</strong>：点地址栏右侧的 <strong>安装图标</strong> 即可生成桌面软件
+    `;
+
+    const okBtn = document.createElement('button');
+    okBtn.className = 'btn btn-primary';
+    okBtn.textContent = '我知道了';
+    okBtn.onclick = () => {
+      this.installModalOpen = false;
+      this.render();
+    };
+
+    modal.append(icon, title, tip, okBtn);
+    backdrop.append(modal);
+    this.root.append(backdrop);
   }
 
   private renderLandscapePrompt(): void {
     const backdrop = document.createElement('div');
     backdrop.className = 'inventory-backdrop ui-interactive';
     backdrop.style.zIndex = '40';
+    backdrop.style.background = 'rgba(15, 23, 42, 0.72)';
 
     const modal = document.createElement('div');
     modal.className = 'inventory-modal';
     modal.style.maxWidth = '330px';
     modal.style.textAlign = 'center';
 
-    const icon = document.createElement('div');
-    icon.style.fontSize = '42px';
-    icon.textContent = '📱↻';
+    const icon = document.createElement('img');
+    icon.src = '/icons/icon-192.png';
+    icon.alt = '肥美兔子';
+    icon.style.width = '72px';
+    icon.style.height = '72px';
+    icon.style.borderRadius = '18px';
+    icon.style.margin = '0 auto';
 
     const title = document.createElement('div');
     title.className = 'wardrobe-title';
-    title.textContent = '建议切换为横屏游玩';
+    title.textContent = '📱 请横屏游玩';
 
     const tip = document.createElement('div');
     tip.className = 'inventory-tip';
-    tip.textContent = '横屏下视野更宽广，摇杆、跳跃与第一人称建造操作更顺手！';
+    tip.textContent = '本游戏为横屏 3D 视野设计，点击下方按钮可一键进入全屏横屏（添加到桌面后自动强制横屏）。';
 
     const landscapeBtn = document.createElement('button');
     landscapeBtn.className = 'btn btn-primary';
     landscapeBtn.style.padding = '12px 18px';
-    landscapeBtn.textContent = '🔄 一键全屏横屏';
+    landscapeBtn.textContent = '🔄 一键强制全屏横屏';
     landscapeBtn.onclick = async () => {
       try {
         if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
@@ -334,16 +504,18 @@ export class UIManager {
         this.portraitDismissed = true;
         this.render();
       } catch {
-        this.showBubble('请开启系统自动旋转并将手机横过来 📱', window.innerWidth * 0.5, window.innerHeight * 0.28);
-        this.portraitDismissed = true;
-        this.render();
+        this.showBubble('请开启手机自动旋转并横握手机 📱', window.innerWidth * 0.5, window.innerHeight * 0.25);
       }
     };
 
     const skipBtn = document.createElement('button');
-    skipBtn.className = 'btn btn-soft';
-    skipBtn.style.padding = '10px 14px';
-    skipBtn.textContent = '暂时竖屏继续';
+    skipBtn.style.border = 'none';
+    skipBtn.style.background = 'transparent';
+    skipBtn.style.color = '#94a3b8';
+    skipBtn.style.fontSize = '12px';
+    skipBtn.style.cursor = 'pointer';
+    skipBtn.style.marginTop = '2px';
+    skipBtn.textContent = '仍要竖屏预览';
     skipBtn.onclick = () => {
       this.portraitDismissed = true;
       this.render();
@@ -459,13 +631,6 @@ export class UIManager {
   }
 
   private renderHomeUI(): void {
-    const hint = document.createElement('div');
-    hint.className = 'top-hint';
-    hint.textContent = this.isEditingHome
-      ? 'MC 第一人称：滚轮/1~9 切槽位 · E 打开背包 · 左键销毁 / 右键放置 · 摇杆/WASD 飞行 · ⬆⬇ 上升下降'
-      : 'WASD/摇杆逛家园 · 空格跳跃 · Shift潜行 · 点击床/沙发可躺下或坐下 · 点击兔子互动';
-    this.root.append(hint);
-
     if (this.isEditingHome && !this.inventoryOpen) {
       const crosshair = document.createElement('div');
       crosshair.className = 'fp-crosshair';
@@ -752,11 +917,6 @@ export class UIManager {
   }
 
   private renderSquishUI(): void {
-    const hint = document.createElement('div');
-    hint.className = 'top-hint';
-    hint.textContent = '🫧 按住兔子任意部位拖拽揉捏 · 左右猛甩可甩动兔肠 · 拖拽空白处旋转视角';
-    this.root.append(hint);
-
     const dock = document.createElement('div');
     dock.className = 'squish-dock ui-interactive';
 
@@ -875,7 +1035,12 @@ export class UIManager {
     saveBtn.onclick = () => this.handlers.onFinishWardrobe(true);
 
     footer.append(discardBtn, saveBtn);
-    panel.append(header, tabs, grid, auxRow, footer);
+
+    const actionsWrap = document.createElement('div');
+    actionsWrap.className = 'wardrobe-actions-bar';
+    actionsWrap.append(auxRow, footer);
+
+    panel.append(header, tabs, grid, actionsWrap);
     this.root.append(panel);
   }
 }

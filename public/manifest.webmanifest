@@ -1,0 +1,25 @@
+{
+  "name": "肥美兔子的现代家园",
+  "short_name": "肥美兔子",
+  "description": "3D 粉红肥美兔子的现代家园建造、换装与捏捏甩兔肠小游戏",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#b8e2ff",
+  "theme_color": "#ff7c93",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
