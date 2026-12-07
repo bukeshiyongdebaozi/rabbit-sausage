@@ -77,8 +77,8 @@ export class UIManager {
   private installModalOpen = false;
   private deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
   private confirmClearStep = false;
-  private portraitDismissed = false;
   private isPortraitMobile = false;
+  private isFullscreen = false;
   private inventoryFilter: 'all' | HomeItemCategory = 'all';
   private hotbar: string[] = [...DEFAULT_HOTBAR];
   private activeSlot = 0;
@@ -102,6 +102,10 @@ export class UIManager {
     this.checkOrientation();
     window.addEventListener('resize', () => this.checkOrientation());
     window.addEventListener('orientationchange', () => this.checkOrientation());
+    document.addEventListener('fullscreenchange', () => {
+      this.isFullscreen = !!document.fullscreenElement;
+      this.render();
+    });
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       this.deferredInstallPrompt = e as BeforeInstallPromptEvent;
@@ -116,11 +120,25 @@ export class UIManager {
     const next = isCoarse && window.innerHeight > window.innerWidth && window.innerWidth < 900;
     if (next !== this.isPortraitMobile) {
       this.isPortraitMobile = next;
-      if (!next) {
-        // 已转为横屏后重置提醒状态
-        this.portraitDismissed = false;
-      }
       this.render();
+    }
+  }
+
+  private async toggleFullscreen(): Promise<void> {
+    try {
+      if (!document.fullscreenElement) {
+        if (document.documentElement.requestFullscreen) {
+          await document.documentElement.requestFullscreen();
+        }
+        const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
+        if (ori && typeof ori.lock === 'function') {
+          await ori.lock('landscape').catch(() => {});
+        }
+      } else if (document.exitFullscreen) {
+        await document.exitFullscreen();
+      }
+    } catch {
+      this.showBubble('当前浏览器不支持自动全屏', window.innerWidth * 0.5, 130);
     }
   }
 
@@ -268,6 +286,16 @@ export class UIManager {
       }
     }
 
+    // 明确的带文字全屏按钮（随时一键切换全屏 + 锁定横屏）
+    const fsBtn = document.createElement('button');
+    fsBtn.className = 'btn btn-soft';
+    fsBtn.style.borderRadius = '999px';
+    fsBtn.style.padding = '9px 13px';
+    fsBtn.style.fontSize = '13px';
+    fsBtn.textContent = this.isFullscreen ? '⛶ 退出全屏' : '⛶ 全屏';
+    fsBtn.onclick = () => void this.toggleFullscreen();
+    rightControls.append(fsBtn);
+
     const helpBtn = document.createElement('button');
     helpBtn.className = 'icon-btn';
     helpBtn.title = '操作指南';
@@ -354,7 +382,7 @@ export class UIManager {
       this.renderInstallModal();
     }
 
-    if (this.isPortraitMobile && !this.portraitDismissed) {
+    if (this.isPortraitMobile) {
       this.renderLandscapePrompt();
     }
   }
@@ -462,10 +490,11 @@ export class UIManager {
   }
 
   private renderLandscapePrompt(): void {
+    // 竖屏强制遮罩：不可关闭，必须横屏后自动消失
     const backdrop = document.createElement('div');
     backdrop.className = 'inventory-backdrop ui-interactive';
-    backdrop.style.zIndex = '40';
-    backdrop.style.background = 'rgba(15, 23, 42, 0.72)';
+    backdrop.style.zIndex = '60';
+    backdrop.style.background = 'rgba(15, 23, 42, 0.88)';
 
     const modal = document.createElement('div');
     modal.className = 'inventory-modal';
@@ -475,53 +504,26 @@ export class UIManager {
     const icon = document.createElement('img');
     icon.src = '/icons/icon-192.png';
     icon.alt = '肥美兔子';
-    icon.style.width = '72px';
-    icon.style.height = '72px';
+    icon.style.width = '76px';
+    icon.style.height = '76px';
     icon.style.borderRadius = '18px';
     icon.style.margin = '0 auto';
 
     const title = document.createElement('div');
     title.className = 'wardrobe-title';
-    title.textContent = '📱 请横屏游玩';
+    title.textContent = '📱 请将手机横屏游玩';
 
     const tip = document.createElement('div');
     tip.className = 'inventory-tip';
-    tip.textContent = '本游戏为横屏 3D 视野设计，点击下方按钮可一键进入全屏横屏（添加到桌面后自动强制横屏）。';
+    tip.textContent = '请关闭系统竖屏锁定并将手机横过来，或点击下方按钮一键进入全屏横屏。';
 
     const landscapeBtn = document.createElement('button');
     landscapeBtn.className = 'btn btn-primary';
     landscapeBtn.style.padding = '12px 18px';
-    landscapeBtn.textContent = '🔄 一键强制全屏横屏';
-    landscapeBtn.onclick = async () => {
-      try {
-        if (!document.fullscreenElement && document.documentElement.requestFullscreen) {
-          await document.documentElement.requestFullscreen();
-        }
-        const ori = screen.orientation as unknown as { lock?: (mode: string) => Promise<void> };
-        if (ori && typeof ori.lock === 'function') {
-          await ori.lock('landscape');
-        }
-        this.portraitDismissed = true;
-        this.render();
-      } catch {
-        this.showBubble('请开启手机自动旋转并横握手机 📱', window.innerWidth * 0.5, window.innerHeight * 0.25);
-      }
-    };
+    landscapeBtn.textContent = '🔄 一键全屏横屏';
+    landscapeBtn.onclick = () => void this.toggleFullscreen();
 
-    const skipBtn = document.createElement('button');
-    skipBtn.style.border = 'none';
-    skipBtn.style.background = 'transparent';
-    skipBtn.style.color = '#94a3b8';
-    skipBtn.style.fontSize = '12px';
-    skipBtn.style.cursor = 'pointer';
-    skipBtn.style.marginTop = '2px';
-    skipBtn.textContent = '仍要竖屏预览';
-    skipBtn.onclick = () => {
-      this.portraitDismissed = true;
-      this.render();
-    };
-
-    modal.append(icon, title, tip, landscapeBtn, skipBtn);
+    modal.append(icon, title, tip, landscapeBtn);
     backdrop.append(modal);
     this.root.append(backdrop);
   }
