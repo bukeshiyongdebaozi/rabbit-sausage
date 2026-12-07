@@ -7,6 +7,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         expressions: resolve(__dirname, 'expressions.html'),
+        install: resolve(__dirname, 'install.html'),
       },
     },
   },

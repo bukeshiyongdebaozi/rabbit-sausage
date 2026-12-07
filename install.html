@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="theme-color" content="#ff7c93" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="肥美兔子" />
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <title>安装 · 肥美兔子的现代家园</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        -webkit-tap-highlight-color: transparent;
+      }
+      body {
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+        font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        background: linear-gradient(160deg, #9bd7ff 0%, #dcf0ff 55%, #ffeef3 100%);
+        color: #1f2937;
+      }
+      .card {
+        width: min(92vw, 390px);
+        background: rgba(255, 255, 255, 0.94);
+        backdrop-filter: blur(14px);
+        border: 2px solid #fff;
+        border-radius: 30px;
+        padding: 30px 24px 26px;
+        text-align: center;
+        box-shadow: 0 22px 50px rgba(30, 58, 95, 0.16);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 14px;
+      }
+      .app-icon {
+        width: 96px;
+        height: 96px;
+        border-radius: 24px;
+        box-shadow: 0 12px 26px rgba(255, 124, 147, 0.35);
+      }
+      h1 {
+        font-size: 22px;
+        font-weight: 900;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 6px;
+      }
+      .tag {
+        background: #fff1f2;
+        color: #e11d48;
+        font-size: 12px;
+        font-weight: 700;
+        padding: 4px 10px;
+        border-radius: 999px;
+      }
+      .desc {
+        font-size: 13.5px;
+        color: #64748b;
+        line-height: 1.6;
+      }
+      .btn {
+        width: 100%;
+        border: none;
+        border-radius: 18px;
+        padding: 14px 20px;
+        font-size: 16px;
+        font-weight: 800;
+        cursor: pointer;
+        text-decoration: none;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        transition: transform 0.14s ease;
+      }
+      .btn:active {
+        transform: scale(0.96);
+      }
+      .btn-primary {
+        color: #fff;
+        background: linear-gradient(135deg, #ff7c93 0%, #ff9b71 100%);
+        box-shadow: 0 10px 24px rgba(255, 124, 147, 0.38);
+      }
+      .btn-soft {
+        color: #475569;
+        background: #f1f5f9;
+        font-size: 14px;
+        padding: 11px 16px;
+      }
+      .guide {
+        width: 100%;
+        background: #f8fafc;
+        border-radius: 16px;
+        padding: 12px 14px;
+        font-size: 12.5px;
+        color: #475569;
+        text-align: left;
+        line-height: 1.7;
+      }
+      .status {
+        font-size: 13px;
+        font-weight: 700;
+        color: #059669;
+      }
+      .hidden {
+        display: none;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <img class="app-icon" src="/icons/icon-192.png" alt="肥美兔子" />
+      <h1>肥美兔子的现代家园</h1>
+      <div class="tags">
+        <span class="tag">🏠 现代家园建造</span>
+        <span class="tag">👗 换装衣橱</span>
+        <span class="tag">🫧 捏捏甩兔肠</span>
+      </div>
+      <p class="desc">安装到桌面后生成粉红兔子专属图标，点开即全屏横屏独立运行，无需打开浏览器。</p>
+
+      <button id="install-btn" class="btn btn-primary">📲 一键安装到桌面</button>
+      <div id="status-msg" class="status hidden"></div>
+
+      <div id="manual-guide" class="guide hidden">
+        <strong>如果未弹出安装窗，请手动添加到桌面：</strong><br />
+        • <strong>安卓 Chrome / Edge</strong>：点右上角 <code>⋮</code> → <strong>「添加到主屏幕 / 安装应用」</strong><br />
+        • <strong>iPhone Safari</strong>：点底部中间 <strong>「分享」</strong> → <strong>「添加到主屏幕」</strong><br />
+        • <strong>电脑 Chrome / Edge</strong>：点地址栏右侧的 <strong>安装图标</strong>
+      </div>
+
+      <a class="btn btn-soft" href="/">🎮 直接在浏览器游玩</a>
+    </div>
+
+    <script>
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      }
+
+      const installBtn = document.getElementById('install-btn');
+      const statusMsg = document.getElementById('status-msg');
+      const manualGuide = document.getElementById('manual-guide');
+      let deferredPrompt = null;
+
+      const isStandalone =
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.navigator.standalone === true;
+
+      if (isStandalone) {
+        installBtn.textContent = '🎮 立刻进入游戏';
+        installBtn.onclick = () => (window.location.href = '/');
+        statusMsg.textContent = '✓ 已安装为桌面应用';
+        statusMsg.classList.remove('hidden');
+      } else {
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          deferredPrompt = e;
+          statusMsg.textContent = '✓ 设备已就绪，点击上方按钮即可一键安装';
+          statusMsg.classList.remove('hidden');
+          manualGuide.classList.add('hidden');
+        });
+
+        window.addEventListener('appinstalled', () => {
+          deferredPrompt = null;
+          statusMsg.textContent = '🎉 安装成功！请返回桌面点击粉红兔子图标打开';
+          statusMsg.classList.remove('hidden');
+          manualGuide.classList.add('hidden');
+        });
+
+        installBtn.addEventListener('click', async () => {
+          if (deferredPrompt) {
+            await deferredPrompt.prompt();
+            const res = await deferredPrompt.userChoice;
+            if (res.outcome === 'accepted') {
+              statusMsg.textContent = '正在添加到桌面，请稍候…';
+              statusMsg.classList.remove('hidden');
+            }
+            deferredPrompt = null;
+          } else {
+            manualGuide.classList.remove('hidden');
+          }
+        });
+
+        // iOS Safari 直接展示清晰的两步引导
+        if (/iphone|ipad|ipod/i.test(navigator.userAgent)) {
+          manualGuide.classList.remove('hidden');
+        }
+      }
+    </script>
+  </body>
+</html>
