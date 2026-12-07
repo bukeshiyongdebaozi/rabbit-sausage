@@ -32,6 +32,11 @@ interface PlacedEntity extends PlacedItemRecord {
   seamEdgeLines?: THREE.LineSegments;
 }
 
+type UndoEntry =
+  | { kind: 'place'; record: PlacedItemRecord }
+  | { kind: 'remove'; record: PlacedItemRecord }
+  | { kind: 'snapshot'; records: PlacedItemRecord[] };
+
 export type BuildToolMode = 'place' | 'remove';
 
 export interface HomeInteractionFeedback {
@@ -55,7 +60,7 @@ export class HomeWorld {
   private readonly groundMesh: THREE.Mesh;
   private gridHelper!: THREE.GridHelper;
   private readonly placedMap = new Map<string, PlacedEntity>();
-  private readonly undoStack: PlacedItemRecord[] = [];
+  private readonly undoStack: UndoEntry[] = [];
   private readonly buildTargets: THREE.Object3D[] = [];
   private readonly seamEdgeMat = new THREE.LineBasicMaterial({
     color: 0x6f5a66,
@@ -366,30 +371,51 @@ export class HomeWorld {
     this.flyVertInput = dir;
   }
 
-  public undoLast(): void {
-    const last = this.undoStack.pop();
-    if (!last) return;
-    const key = this.gridKey(last.gx, last.gy, last.gz);
-    if (this.placedMap.has(key)) {
-      this.removeBlockByKey(key, false);
-      this.sound.playSlide();
-      this.saveWorld();
+  private pushUndo(entry: UndoEntry): void {
+    this.undoStack.push(entry);
+    if (this.undoStack.length > 50) {
+      this.undoStack.shift();
     }
   }
 
-  public clearAll(): void {
-    for (const key of Array.from(this.placedMap.keys())) {
-      this.removeBlockByKey(key, false);
+  public undoLast(): void {
+    const entry = this.undoStack.pop();
+    if (!entry) {
+      this.sound.playSlide();
+      return;
     }
-    this.undoStack.length = 0;
-    this.playerPos.set(0, 0, 1.8);
-    this.playerVelY = 0;
-    this.saveWorld();
+
+    if (entry.kind === 'place') {
+      const key = this.gridKey(entry.record.gx, entry.record.gy, entry.record.gz);
+      if (this.placedMap.has(key)) {
+        this.removeBlockByKey(key, false, false);
+      }
+    } else if (entry.kind === 'remove') {
+      this.placeBlock(entry.record, false);
+    } else if (entry.kind === 'snapshot') {
+      this.restoreRecords(entry.records, false);
+    }
     this.sound.playPop();
   }
 
-  public loadStarterRoom(): void {
-    this.clearAll();
+  public clearAll(recordUndo = true): void {
+    if (recordUndo && this.placedMap.size > 0) {
+      this.pushUndo({ kind: 'snapshot', records: this.exportRecords() });
+    }
+    for (const key of Array.from(this.placedMap.keys())) {
+      this.removeBlockByKey(key, false, false);
+    }
+    this.playerPos.set(0, 0, 1.8);
+    this.playerVelY = 0;
+    if (!this.editing) this.saveWorld();
+    this.sound.playPop();
+  }
+
+  public loadStarterRoom(recordUndo = true): void {
+    if (recordUndo && this.placedMap.size > 0) {
+      this.pushUndo({ kind: 'snapshot', records: this.exportRecords() });
+    }
+    this.clearAll(false);
     const starter: PlacedItemRecord[] = [];
     // 5x5 现代温馨原木地板
     for (let gx = -3; gx <= 1; gx++) {
@@ -505,20 +531,30 @@ export class HomeWorld {
     this.placedMap.set(key, { ...rec, key, group, collider });
     this.refreshNeighborhoodSeams(rec.gx, rec.gy, rec.gz);
     if (recordUndo) {
-      this.undoStack.push({ ...rec });
+      this.pushUndo({ kind: 'place', record: { ...rec } });
     }
     return true;
   }
 
-  private removeBlockByKey(key: string, save = true): void {
+  private removeBlockByKey(key: string, save = true, recordUndo = false): void {
     const ent = this.placedMap.get(key);
     if (!ent) return;
+    const snapshot: PlacedItemRecord = {
+      id: ent.id,
+      gx: ent.gx,
+      gy: ent.gy,
+      gz: ent.gz,
+      rot: ent.rot,
+    };
     const { gx, gy, gz } = ent;
     this.worldGroup.remove(ent.group);
     const idx = this.buildTargets.indexOf(ent.collider);
     if (idx >= 0) this.buildTargets.splice(idx, 1);
     this.placedMap.delete(key);
     this.refreshNeighborhoodSeams(gx, gy, gz);
+    if (recordUndo) {
+      this.pushUndo({ kind: 'remove', record: snapshot });
+    }
     if (save) this.saveWorld();
   }
 
@@ -937,7 +973,7 @@ export class HomeWorld {
   private destroyAt(clientX: number, clientY: number): void {
     const res = this.getHoverPlacement(clientX, clientY);
     if (res.hitKey) {
-      this.removeBlockByKey(res.hitKey, false);
+      this.removeBlockByKey(res.hitKey, false, true);
       this.sound.playSlide();
       this.updateHoverPreview(clientX, clientY);
     }
@@ -1073,6 +1109,9 @@ export class HomeWorld {
       if (e.code === 'Space') {
         e.preventDefault();
         if (!this.editing) this.triggerJump();
+      } else if (e.code === 'KeyZ' && (e.ctrlKey || e.metaKey) && this.editing) {
+        e.preventDefault();
+        this.undoLast();
       } else if (e.code === 'KeyR' && this.editing) {
         this.rotateSelection();
       } else if (e.code === 'KeyF' && this.editing) {
