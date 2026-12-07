@@ -1,0 +1,783 @@
+import { OutfitSelection } from '../rabbit/CharacterTypes';
+import { DEFAULT_OUTFIT, WARDROBE_CATALOG } from '../rabbit/Wardrobe';
+import { HOME_CATALOG, HomeItemCategory, getHomeItemDef } from '../home/HomeCatalog';
+
+export type AppMode = 'home' | 'squish' | 'wardrobe';
+
+export interface UIHandlers {
+  onSwitchMode: (mode: AppMode) => void;
+  onToggleMute: () => boolean;
+  // 家园建造（保存 / 不保存 / 背包开关）
+  onBeginEditHome: () => void;
+  onFinishEditHome: (save: boolean) => void;
+  onSelectHomeItem: (id: string) => void;
+  onInventoryOpenChange: (open: boolean) => void;
+  onRotateBlock: () => void;
+  onUndoBlock: () => void;
+  onLoadStarter: () => void;
+  onClearHome: () => void;
+  onJump: () => void;
+  onSneakChange: (held: boolean) => void;
+  onMoveStick: (x: number, y: number) => void;
+  onFlyVertical: (dir: -1 | 0 | 1) => void;
+  // 存档数据管理
+  onExportData: () => void;
+  onImportData: (jsonText: string) => boolean;
+  onClearAllData: () => void;
+  // 捏捏甩兔肠
+  onFlatten: () => void;
+  onNoodle: () => void;
+  onWhipFling: () => void;
+  // 换装（实时预览 + 保存/不保存/清空）
+  onPreviewOutfit: (outfit: OutfitSelection) => void;
+  onFinishWardrobe: (save: boolean) => void;
+  onWardrobeTabChange: (slot: keyof OutfitSelection) => void;
+}
+
+const SLOT_LABELS: Record<keyof OutfitSelection, string> = {
+  head: '头饰',
+  face: '面饰',
+  body: '服装',
+  back: '背饰',
+  hand: '手持',
+  tail: '尾巴',
+};
+
+const HOTBAR_STORAGE_KEY = 'fat_rabbit_hotbar_v1';
+const DEFAULT_HOTBAR: string[] = [
+  'wall_cream',
+  'floor_wood',
+  'glass_window',
+  'roof_warm',
+  'sofa',
+  'bed',
+  'desk_pc',
+  'plant',
+  'lamp',
+];
+
+export class UIManager {
+  private readonly root: HTMLElement;
+  private readonly handlers: UIHandlers;
+  private readonly fxLayer: HTMLElement;
+
+  private mode: AppMode = 'home';
+  private muted = false;
+
+  // 家园 9 格快捷栏 + E 键背包 + 数据弹窗状态
+  private isEditingHome = false;
+  private inventoryOpen = false;
+  private dataModalOpen = false;
+  private confirmClearStep = false;
+  private inventoryFilter: 'all' | HomeItemCategory = 'all';
+  private hotbar: string[] = [...DEFAULT_HOTBAR];
+  private activeSlot = 0;
+
+  // 衣橱状态
+  private activeTab: keyof OutfitSelection = 'body';
+  private outfit: OutfitSelection = { ...DEFAULT_OUTFIT };
+
+  constructor(root: HTMLElement, initialOutfit: OutfitSelection, handlers: UIHandlers) {
+    this.root = root;
+    this.outfit = { ...initialOutfit };
+    this.handlers = handlers;
+    this.hotbar = this.loadHotbar();
+
+    this.fxLayer = document.createElement('div');
+    this.fxLayer.style.position = 'fixed';
+    this.fxLayer.style.inset = '0';
+    this.fxLayer.style.pointerEvents = 'none';
+    document.body.appendChild(this.fxLayer);
+
+    this.render();
+  }
+
+  private loadHotbar(): string[] {
+    try {
+      const raw = localStorage.getItem(HOTBAR_STORAGE_KEY);
+      if (raw) {
+        const arr = JSON.parse(raw) as string[];
+        if (Array.isArray(arr) && arr.length === 9) return arr;
+      }
+    } catch {
+      // ignore
+    }
+    return [...DEFAULT_HOTBAR];
+  }
+
+  private saveHotbar(): void {
+    try {
+      localStorage.setItem(HOTBAR_STORAGE_KEY, JSON.stringify(this.hotbar));
+    } catch {
+      // ignore
+    }
+  }
+
+  public getCurrentHotbarItem(): string {
+    return this.hotbar[this.activeSlot] ?? DEFAULT_HOTBAR[0];
+  }
+
+  public stepHotbarSlot(delta: number): void {
+    this.activeSlot = (this.activeSlot + delta + 9) % 9;
+    this.handlers.onSelectHomeItem(this.getCurrentHotbarItem());
+    this.render();
+  }
+
+  public selectHotbarSlot(index: number): void {
+    if (index < 0 || index >= 9) return;
+    this.activeSlot = index;
+    this.handlers.onSelectHomeItem(this.getCurrentHotbarItem());
+    this.render();
+  }
+
+  public toggleInventory(force?: boolean): void {
+    const next = typeof force === 'boolean' ? force : !this.inventoryOpen;
+    this.inventoryOpen = next;
+    this.handlers.onInventoryOpenChange(next);
+    this.render();
+  }
+
+  public setOutfitState(outfit: OutfitSelection): void {
+    this.outfit = { ...outfit };
+    if (this.mode === 'wardrobe') this.render();
+  }
+
+  public setMode(mode: AppMode): void {
+    this.mode = mode;
+    if (mode !== 'home') {
+      this.isEditingHome = false;
+      this.inventoryOpen = false;
+    }
+    this.render();
+  }
+
+  public setEditingHome(editing: boolean): void {
+    this.isEditingHome = editing;
+    this.render();
+  }
+
+  public showBubble(line: string, screenX: number, screenY: number): void {
+    const bubble = document.createElement('div');
+    bubble.className = 'speech-bubble';
+    bubble.textContent = line;
+    bubble.style.left = `${Math.min(Math.max(screenX, 90), window.innerWidth - 90)}px`;
+    bubble.style.top = `${Math.max(screenY - 12, 84)}px`;
+    this.fxLayer.appendChild(bubble);
+    window.setTimeout(() => bubble.remove(), 1450);
+  }
+
+  private render(): void {
+    this.root.innerHTML = '';
+
+    // 顶部三模式导航 + 静音按钮
+    const topBar = document.createElement('div');
+    topBar.className = 'top-bar';
+
+    const switcher = document.createElement('div');
+    switcher.className = 'mode-switcher ui-interactive';
+
+    const modes: { id: AppMode; label: string }[] = [
+      { id: 'home', label: '🏠 家园' },
+      { id: 'squish', label: '🫧 捏捏甩兔肠' },
+      { id: 'wardrobe', label: '👗 换装' },
+    ];
+    for (const m of modes) {
+      const btn = document.createElement('button');
+      btn.className = `mode-btn ${this.mode === m.id ? 'active' : ''}`;
+      btn.textContent = m.label;
+      btn.onclick = () => this.handlers.onSwitchMode(m.id);
+      switcher.append(btn);
+    }
+
+    const rightControls = document.createElement('div');
+    rightControls.className = 'ui-interactive';
+    rightControls.style.display = 'flex';
+    rightControls.style.alignItems = 'center';
+    rightControls.style.gap = '8px';
+
+    if (this.mode === 'home') {
+      if (this.isEditingHome) {
+        const discardBtn = document.createElement('button');
+        discardBtn.className = 'btn btn-soft';
+        discardBtn.style.borderRadius = '999px';
+        discardBtn.style.padding = '10px 15px';
+        discardBtn.textContent = '✖ 不保存';
+        discardBtn.onclick = () => {
+          this.isEditingHome = false;
+          this.inventoryOpen = false;
+          this.handlers.onFinishEditHome(false);
+          this.render();
+        };
+
+        const saveBtn = document.createElement('button');
+        saveBtn.className = 'btn btn-primary';
+        saveBtn.style.borderRadius = '999px';
+        saveBtn.style.padding = '10px 16px';
+        saveBtn.textContent = '💾 保存';
+        saveBtn.onclick = () => {
+          this.isEditingHome = false;
+          this.inventoryOpen = false;
+          this.handlers.onFinishEditHome(true);
+          this.render();
+        };
+        rightControls.append(discardBtn, saveBtn);
+      } else {
+        const editBtn = document.createElement('button');
+        editBtn.className = 'btn btn-soft';
+        editBtn.style.borderRadius = '999px';
+        editBtn.style.padding = '10px 16px';
+        editBtn.textContent = '🛠 编辑家园';
+        editBtn.onclick = () => {
+          this.isEditingHome = true;
+          this.handlers.onBeginEditHome();
+          this.render();
+        };
+        rightControls.append(editBtn);
+      }
+    }
+
+    const dataBtn = document.createElement('button');
+    dataBtn.className = 'icon-btn';
+    dataBtn.title = '存档管理（导出/导入/清除）';
+    dataBtn.textContent = '⚙️';
+    dataBtn.onclick = () => {
+      this.dataModalOpen = !this.dataModalOpen;
+      this.confirmClearStep = false;
+      this.render();
+    };
+    rightControls.append(dataBtn);
+
+    const muteBtn = document.createElement('button');
+    muteBtn.className = 'icon-btn';
+    muteBtn.title = this.muted ? '开启声音' : '静音';
+    muteBtn.textContent = this.muted ? '🔇' : '🔊';
+    muteBtn.onclick = () => {
+      this.muted = this.handlers.onToggleMute();
+      muteBtn.textContent = this.muted ? '🔇' : '🔊';
+    };
+    rightControls.append(muteBtn);
+
+    topBar.append(switcher, rightControls);
+    this.root.append(topBar);
+
+    if (this.mode === 'home') {
+      this.renderHomeUI();
+    } else if (this.mode === 'squish') {
+      this.renderSquishUI();
+    } else {
+      this.renderWardrobeUI();
+    }
+
+    if (this.dataModalOpen) {
+      this.renderDataModal();
+    }
+  }
+
+  private renderDataModal(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'inventory-backdrop ui-interactive';
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) {
+        this.dataModalOpen = false;
+        this.confirmClearStep = false;
+        this.render();
+      }
+    };
+
+    const modal = document.createElement('div');
+    modal.className = 'inventory-modal';
+    modal.style.maxWidth = '380px';
+
+    const header = document.createElement('div');
+    header.className = 'wardrobe-header';
+    const title = document.createElement('div');
+    title.className = 'wardrobe-title';
+    title.textContent = '⚙️ 存档数据管理';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'icon-btn';
+    closeBtn.style.width = '34px';
+    closeBtn.style.height = '34px';
+    closeBtn.style.fontSize = '15px';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => {
+      this.dataModalOpen = false;
+      this.confirmClearStep = false;
+      this.render();
+    };
+    header.append(title, closeBtn);
+
+    const tip = document.createElement('div');
+    tip.className = 'inventory-tip';
+    tip.textContent = '包含家园建筑布局、兔子穿搭与 9 格快捷栏配置，可导出为 JSON 备份或跨设备导入。';
+
+    const btnCol = document.createElement('div');
+    btnCol.style.display = 'flex';
+    btnCol.style.flexDirection = 'column';
+    btnCol.style.gap = '10px';
+
+    const exportBtn = document.createElement('button');
+    exportBtn.className = 'btn btn-primary';
+    exportBtn.style.padding = '12px 16px';
+    exportBtn.textContent = '📤 导出存档（下载 JSON）';
+    exportBtn.onclick = () => {
+      this.handlers.onExportData();
+    };
+
+    const importInput = document.createElement('input');
+    importInput.type = 'file';
+    importInput.accept = '.json,application/json';
+    importInput.style.display = 'none';
+    importInput.onchange = () => {
+      const file = importInput.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const text = typeof reader.result === 'string' ? reader.result : '';
+        const ok = this.handlers.onImportData(text);
+        if (ok) {
+          this.hotbar = this.loadHotbar();
+          this.dataModalOpen = false;
+          this.confirmClearStep = false;
+          this.render();
+        }
+      };
+      reader.readAsText(file);
+    };
+
+    const importBtn = document.createElement('button');
+    importBtn.className = 'btn btn-soft';
+    importBtn.style.padding = '12px 16px';
+    importBtn.textContent = '📥 导入存档（选择 JSON）';
+    importBtn.onclick = () => importInput.click();
+
+    const clearBtn = document.createElement('button');
+    clearBtn.className = 'btn btn-soft';
+    clearBtn.style.padding = '12px 16px';
+    clearBtn.style.color = this.confirmClearStep ? '#fff' : '#dc2626';
+    clearBtn.style.background = this.confirmClearStep ? '#ef4444' : '#fef2f2';
+    clearBtn.textContent = this.confirmClearStep
+      ? '⚠️ 再次点击确认清除全部数据'
+      : '🗑 清除全部本地数据';
+    clearBtn.onclick = () => {
+      if (!this.confirmClearStep) {
+        this.confirmClearStep = true;
+        this.render();
+        return;
+      }
+      this.handlers.onClearAllData();
+      this.hotbar = this.loadHotbar();
+      this.dataModalOpen = false;
+      this.confirmClearStep = false;
+      this.render();
+    };
+
+    btnCol.append(exportBtn, importBtn, importInput, clearBtn);
+    modal.append(header, tip, btnCol);
+    backdrop.append(modal);
+    this.root.append(backdrop);
+  }
+
+  private renderHomeUI(): void {
+    const hint = document.createElement('div');
+    hint.className = 'top-hint';
+    hint.textContent = this.isEditingHome
+      ? 'MC 第一人称：滚轮/1~9 切槽位 · E 打开背包 · 左键销毁 / 右键放置 · 摇杆/WASD 飞行 · ⬆⬇ 上升下降'
+      : 'WASD/摇杆逛家园 · 空格跳跃 · Shift潜行 · 点击床/沙发可躺下或坐下 · 点击兔子互动';
+    this.root.append(hint);
+
+    if (this.isEditingHome && !this.inventoryOpen) {
+      const crosshair = document.createElement('div');
+      crosshair.className = 'fp-crosshair';
+      this.root.append(crosshair);
+    }
+
+    // 左下角虚拟前进摇杆（游玩与第一人称编辑均支持，打开背包时隐藏）
+    if (!this.inventoryOpen) {
+      this.root.append(this.createJoystickElement(this.isEditingHome ? 136 : 24));
+    }
+
+    // 右下角动作键：游玩态为 跳跃/潜行，编辑态为 ⬆上升/⬇下降
+    if (!this.isEditingHome) {
+      const pad = document.createElement('div');
+      pad.className = 'action-pad ui-interactive';
+      pad.style.bottom = '24px';
+
+      const jumpBtn = document.createElement('button');
+      jumpBtn.className = 'pad-btn';
+      jumpBtn.innerHTML = `<span style="font-size:18px">🦘</span><span>跳跃</span>`;
+      jumpBtn.onclick = () => this.handlers.onJump();
+
+      const sneakBtn = document.createElement('button');
+      sneakBtn.className = 'pad-btn';
+      sneakBtn.innerHTML = `<span style="font-size:18px">🥷</span><span>潜行</span>`;
+      sneakBtn.onpointerdown = () => {
+        sneakBtn.classList.add('active');
+        this.handlers.onSneakChange(true);
+      };
+      const releaseSneak = () => {
+        sneakBtn.classList.remove('active');
+        this.handlers.onSneakChange(false);
+      };
+      sneakBtn.onpointerup = releaseSneak;
+      sneakBtn.onpointerleave = releaseSneak;
+
+      pad.append(jumpBtn, sneakBtn);
+      this.root.append(pad);
+      return;
+    }
+
+    // 第一人称编辑态右下角：手机/鼠标上升下降飞行键
+    if (!this.inventoryOpen) {
+      const flyPad = document.createElement('div');
+      flyPad.className = 'action-pad ui-interactive';
+      flyPad.style.bottom = '136px';
+
+      const upBtn = document.createElement('button');
+      upBtn.className = 'pad-btn';
+      upBtn.innerHTML = `<span style="font-size:18px">⬆</span><span>上升</span>`;
+      upBtn.onpointerdown = (e) => {
+        e.stopPropagation();
+        upBtn.classList.add('active');
+        this.handlers.onFlyVertical(1);
+      };
+      const stopUp = () => {
+        upBtn.classList.remove('active');
+        this.handlers.onFlyVertical(0);
+      };
+      upBtn.onpointerup = stopUp;
+      upBtn.onpointerleave = stopUp;
+
+      const downBtn = document.createElement('button');
+      downBtn.className = 'pad-btn';
+      downBtn.innerHTML = `<span style="font-size:18px">⬇</span><span>下降</span>`;
+      downBtn.onpointerdown = (e) => {
+        e.stopPropagation();
+        downBtn.classList.add('active');
+        this.handlers.onFlyVertical(-1);
+      };
+      const stopDown = () => {
+        downBtn.classList.remove('active');
+        this.handlers.onFlyVertical(0);
+      };
+      downBtn.onpointerup = stopDown;
+      downBtn.onpointerleave = stopDown;
+
+      flyPad.append(upBtn, downBtn);
+      this.root.append(flyPad);
+    }
+
+    // MC 9 格快捷栏 + 背包按钮
+    const wrap = document.createElement('div');
+    wrap.className = 'mc-hotbar-wrap ui-interactive';
+
+    const quickRow = document.createElement('div');
+    quickRow.className = 'mc-quick-actions';
+    const addActionChip = (label: string, onClick: () => void) => {
+      const b = document.createElement('button');
+      b.className = 'tool-chip';
+      b.textContent = label;
+      b.onclick = onClick;
+      quickRow.append(b);
+    };
+    addActionChip('↻ 旋转(R)', () => this.handlers.onRotateBlock());
+    addActionChip('↩ 撤销', () => this.handlers.onUndoBlock());
+    addActionChip('✨ 样板房', () => this.handlers.onLoadStarter());
+    addActionChip('🗑 清空', () => this.handlers.onClearHome());
+    wrap.append(quickRow);
+
+    const bar = document.createElement('div');
+    bar.className = 'mc-hotbar';
+    for (let i = 0; i < 9; i++) {
+      const item = getHomeItemDef(this.hotbar[i]);
+      const slot = document.createElement('button');
+      slot.className = `hotbar-slot ${this.activeSlot === i ? 'selected' : ''}`;
+      slot.innerHTML = `<span class="slot-num">${i + 1}</span><span class="slot-icon">${item.icon}</span><span class="slot-label">${item.name}</span>`;
+      slot.onclick = () => this.selectHotbarSlot(i);
+      bar.append(slot);
+    }
+
+    const bagBtn = document.createElement('button');
+    bagBtn.className = 'hotbar-slot bag-btn';
+    bagBtn.innerHTML = `<span class="slot-num">E</span><span class="slot-icon">🎒</span><span class="slot-label">背包</span>`;
+    bagBtn.onclick = () => this.toggleInventory();
+    bar.append(bagBtn);
+
+    wrap.append(bar);
+    this.root.append(wrap);
+
+    if (this.inventoryOpen) {
+      this.renderInventoryModal();
+    }
+  }
+
+  private createJoystickElement(bottomPx: number): HTMLElement {
+    const base = document.createElement('div');
+    base.className = 'joystick-base ui-interactive';
+    base.style.bottom = `${bottomPx}px`;
+
+    const knob = document.createElement('div');
+    knob.className = 'joystick-knob';
+    base.append(knob);
+
+    const maxR = 34;
+    let activeId: number | null = null;
+
+    const updateStick = (clientX: number, clientY: number) => {
+      const rect = base.getBoundingClientRect();
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      let dx = clientX - cx;
+      let dy = clientY - cy;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxR) {
+        dx = (dx / dist) * maxR;
+        dy = (dy / dist) * maxR;
+      }
+      knob.style.transform = `translate(${dx}px, ${dy}px)`;
+      this.handlers.onMoveStick(dx / maxR, dy / maxR);
+    };
+
+    const resetStick = () => {
+      activeId = null;
+      knob.style.transform = 'translate(0px, 0px)';
+      this.handlers.onMoveStick(0, 0);
+    };
+
+    base.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      activeId = e.pointerId;
+      base.setPointerCapture(e.pointerId);
+      updateStick(e.clientX, e.clientY);
+    });
+
+    base.addEventListener('pointermove', (e) => {
+      if (activeId !== e.pointerId) return;
+      e.stopPropagation();
+      updateStick(e.clientX, e.clientY);
+    });
+
+    base.addEventListener('pointerup', (e) => {
+      if (activeId !== e.pointerId) return;
+      resetStick();
+    });
+
+    base.addEventListener('pointercancel', resetStick);
+    return base;
+  }
+
+  private renderInventoryModal(): void {
+    const backdrop = document.createElement('div');
+    backdrop.className = 'inventory-backdrop ui-interactive';
+    backdrop.onclick = (e) => {
+      if (e.target === backdrop) this.toggleInventory(false);
+    };
+
+    const modal = document.createElement('div');
+    modal.className = 'inventory-modal';
+
+    const header = document.createElement('div');
+    header.className = 'wardrobe-header';
+    const title = document.createElement('div');
+    title.className = 'wardrobe-title';
+    title.textContent = '🎒 建造物品背包（按 E 关闭）';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'icon-btn';
+    closeBtn.style.width = '34px';
+    closeBtn.style.height = '34px';
+    closeBtn.style.fontSize = '15px';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => this.toggleInventory(false);
+    header.append(title, closeBtn);
+
+    const filterRow = document.createElement('div');
+    filterRow.className = 'tool-group';
+    const filters: { id: 'all' | HomeItemCategory; label: string }[] = [
+      { id: 'all', label: '✨ 全部物品' },
+      { id: 'block', label: '🧱 现代建材' },
+      { id: 'furniture', label: '🛋 现代家具' },
+      { id: 'plant', label: '🌿 植物景观' },
+    ];
+    for (const f of filters) {
+      const b = document.createElement('button');
+      b.className = `tool-chip ${this.inventoryFilter === f.id ? 'active' : ''}`;
+      b.textContent = f.label;
+      b.onclick = () => {
+        this.inventoryFilter = f.id;
+        this.render();
+      };
+      filterRow.append(b);
+    }
+
+    const tip = document.createElement('div');
+    tip.className = 'inventory-tip';
+    tip.textContent = `当前正在配置第 ${this.activeSlot + 1} 格快捷栏：点击任意物品即可放入该格`;
+
+    const grid = document.createElement('div');
+    grid.className = 'inventory-grid';
+    const items =
+      this.inventoryFilter === 'all'
+        ? HOME_CATALOG
+        : HOME_CATALOG.filter((it) => it.category === this.inventoryFilter);
+
+    for (const item of items) {
+      const card = document.createElement('button');
+      card.className = `item-card ${this.hotbar[this.activeSlot] === item.id ? 'selected' : ''}`;
+      card.innerHTML = `<span class="item-icon">${item.icon}</span><span class="item-label">${item.name}</span>`;
+      card.onclick = () => {
+        this.hotbar[this.activeSlot] = item.id;
+        this.saveHotbar();
+        this.handlers.onSelectHomeItem(item.id);
+        this.render();
+      };
+      grid.append(card);
+    }
+
+    // 背包底部 9 格快捷栏预览，方便直接点选要替换哪一格
+    const miniBar = document.createElement('div');
+    miniBar.className = 'mc-hotbar';
+    miniBar.style.boxShadow = 'none';
+    miniBar.style.border = '1px solid #e2e8f0';
+    for (let i = 0; i < 9; i++) {
+      const item = getHomeItemDef(this.hotbar[i]);
+      const slot = document.createElement('button');
+      slot.className = `hotbar-slot ${this.activeSlot === i ? 'selected' : ''}`;
+      slot.style.width = '54px';
+      slot.style.height = '54px';
+      slot.innerHTML = `<span class="slot-num">${i + 1}</span><span class="slot-icon">${item.icon}</span><span class="slot-label">${item.name}</span>`;
+      slot.onclick = () => this.selectHotbarSlot(i);
+      miniBar.append(slot);
+    }
+
+    modal.append(header, filterRow, tip, grid, miniBar);
+    backdrop.append(modal);
+    this.root.append(backdrop);
+  }
+
+  private renderSquishUI(): void {
+    const hint = document.createElement('div');
+    hint.className = 'top-hint';
+    hint.textContent = '🫧 按住兔子任意部位拖拽揉捏 · 左右猛甩可甩动兔肠 · 拖拽空白处旋转视角';
+    this.root.append(hint);
+
+    const dock = document.createElement('div');
+    dock.className = 'squish-dock ui-interactive';
+
+    const flatBtn = document.createElement('button');
+    flatBtn.className = 'btn btn-soft';
+    flatBtn.textContent = '🥞 压成大饼';
+    flatBtn.onclick = () => this.handlers.onFlatten();
+
+    const noodleBtn = document.createElement('button');
+    noodleBtn.className = 'btn btn-soft';
+    noodleBtn.textContent = '🍜 拉成面条';
+    noodleBtn.onclick = () => this.handlers.onNoodle();
+
+    const whipBtn = document.createElement('button');
+    whipBtn.className = 'btn btn-primary';
+    whipBtn.textContent = '🌪 左右狂甩兔肠';
+    whipBtn.onclick = () => this.handlers.onWhipFling();
+
+    dock.append(flatBtn, noodleBtn, whipBtn);
+    this.root.append(dock);
+  }
+
+  private renderWardrobeUI(): void {
+    const panel = document.createElement('div');
+    panel.className = 'wardrobe-panel ui-interactive';
+
+    const header = document.createElement('div');
+    header.className = 'wardrobe-header';
+    const title = document.createElement('div');
+    title.className = 'wardrobe-title';
+    title.textContent = '👗 兔子衣橱';
+    const closeBtn = document.createElement('button');
+    closeBtn.className = 'icon-btn';
+    closeBtn.style.width = '34px';
+    closeBtn.style.height = '34px';
+    closeBtn.style.fontSize = '15px';
+    closeBtn.title = '不保存退出';
+    closeBtn.textContent = '✕';
+    closeBtn.onclick = () => this.handlers.onFinishWardrobe(false);
+    header.append(title, closeBtn);
+
+    const tabs = document.createElement('div');
+    tabs.className = 'wardrobe-tabs';
+    (Object.keys(SLOT_LABELS) as (keyof OutfitSelection)[]).forEach((slot) => {
+      const tab = document.createElement('button');
+      tab.className = `tab-btn ${this.activeTab === slot ? 'active' : ''}`;
+      tab.textContent = SLOT_LABELS[slot];
+      tab.onclick = () => {
+        this.activeTab = slot;
+        this.handlers.onWardrobeTabChange(slot);
+        this.render();
+      };
+      tabs.append(tab);
+    });
+
+    const grid = document.createElement('div');
+    grid.className = 'wardrobe-grid';
+    const options = WARDROBE_CATALOG[this.activeTab];
+    options.forEach((opt) => {
+      const card = document.createElement('button');
+      card.className = `item-card ${this.outfit[this.activeTab] === opt.id ? 'selected' : ''}`;
+      card.innerHTML = `<span class="item-icon">${opt.icon}</span><span class="item-label">${opt.label}</span>`;
+      card.onclick = () => {
+        this.outfit = { ...this.outfit, [this.activeTab]: opt.id };
+        this.handlers.onPreviewOutfit(this.outfit);
+        this.render();
+      };
+      grid.append(card);
+    });
+
+    const auxRow = document.createElement('div');
+    auxRow.className = 'wardrobe-footer';
+
+    const randomBtn = document.createElement('button');
+    randomBtn.className = 'btn btn-soft';
+    randomBtn.textContent = '🎲 随机';
+    randomBtn.onclick = () => {
+      const pick = (slot: keyof OutfitSelection) => {
+        const list = WARDROBE_CATALOG[slot];
+        return list[Math.floor(Math.random() * list.length)].id;
+      };
+      this.outfit = {
+        head: pick('head'),
+        face: pick('face'),
+        body: pick('body'),
+        back: pick('back'),
+        hand: pick('hand'),
+        tail: pick('tail'),
+      };
+      this.handlers.onPreviewOutfit(this.outfit);
+      this.render();
+    };
+
+    const clearBtn = document.createElement('button');
+    clearBtn.className = 'btn btn-soft';
+    clearBtn.textContent = '🧹 清空';
+    clearBtn.onclick = () => {
+      this.outfit = { ...DEFAULT_OUTFIT };
+      this.handlers.onPreviewOutfit(this.outfit);
+      this.render();
+    };
+
+    auxRow.append(randomBtn, clearBtn);
+
+    const footer = document.createElement('div');
+    footer.className = 'wardrobe-footer';
+
+    const discardBtn = document.createElement('button');
+    discardBtn.className = 'btn btn-soft';
+    discardBtn.textContent = '✖ 不保存';
+    discardBtn.onclick = () => this.handlers.onFinishWardrobe(false);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.className = 'btn btn-primary';
+    saveBtn.textContent = '💾 保存穿搭';
+    saveBtn.onclick = () => this.handlers.onFinishWardrobe(true);
+
+    footer.append(discardBtn, saveBtn);
+    panel.append(header, tabs, grid, auxRow, footer);
+    this.root.append(panel);
+  }
+}

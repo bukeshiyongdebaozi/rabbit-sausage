@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>贱萌粉兔 · 表情预览单</title>
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        background: #fff7f5;
+        font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        color: #3b2f30;
+      }
+      h1 {
+        font-size: 22px;
+        margin: 0 0 4px;
+      }
+      p.sub {
+        margin: 0 0 20px;
+        color: #8a7375;
+        font-size: 14px;
+      }
+      #grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        background: #fff;
+        border-radius: 20px;
+        padding: 10px 10px 14px;
+        box-shadow: 0 6px 18px rgba(120, 60, 60, 0.08);
+        text-align: center;
+      }
+      .card canvas {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .card .name {
+        font-size: 18px;
+        font-weight: 800;
+        margin-top: 6px;
+      }
+      .card .trigger {
+        font-size: 12px;
+        color: #a08a8c;
+        margin-top: 2px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>贱萌粉兔 · 表情预览单</h1>
+    <p class="sub">按 3D 游戏里的实际比例绘制（五官宽 ≈ 身体宽 39%），下方小字是游戏中的触发场景</p>
+    <div id="grid"></div>
+    <script type="module" src="/src/preview/expressions.ts"></script>
+  </body>
+</html>
