@@ -79,6 +79,7 @@ export class UIManager {
   private confirmClearStep = false;
   private isPortraitMobile = false;
   private isFullscreen = false;
+  private mobileSneakActive = false;
   private inventoryFilter: 'all' | HomeItemCategory = 'all';
   private hotbar: string[] = [...DEFAULT_HOTBAR];
   private activeSlot = 0;
@@ -197,12 +198,20 @@ export class UIManager {
     if (mode !== 'home') {
       this.isEditingHome = false;
       this.inventoryOpen = false;
+      if (this.mobileSneakActive) {
+        this.mobileSneakActive = false;
+        this.handlers.onSneakChange(false);
+      }
     }
     this.render();
   }
 
   public setEditingHome(editing: boolean): void {
     this.isEditingHome = editing;
+    if (editing && this.mobileSneakActive) {
+      this.mobileSneakActive = false;
+      this.handlers.onSneakChange(false);
+    }
     this.render();
   }
 
@@ -279,6 +288,10 @@ export class UIManager {
         editBtn.textContent = '🛠 编辑家园';
         editBtn.onclick = () => {
           this.isEditingHome = true;
+          if (this.mobileSneakActive) {
+            this.mobileSneakActive = false;
+            this.handlers.onSneakChange(false);
+          }
           this.handlers.onBeginEditHome();
           this.render();
         };
@@ -666,15 +679,36 @@ export class UIManager {
       jumpBtn.onpointerleave = releaseJump;
 
       const sneakBtn = document.createElement('button');
-      sneakBtn.className = 'pad-btn';
-      sneakBtn.innerHTML = `<span style="font-size:18px">🥷</span><span>潜行</span>`;
+      sneakBtn.className = `pad-btn ${this.mobileSneakActive ? 'active' : ''}`;
+      const renderSneakLabel = (active: boolean) => {
+        sneakBtn.innerHTML = `<span style="font-size:18px">🥷</span><span>${active ? '潜行中' : '潜行'}</span>`;
+      };
+      renderSneakLabel(this.mobileSneakActive);
+
+      let mouseHoldingSneak = false;
       sneakBtn.onpointerdown = (e) => {
         e.stopPropagation();
         e.preventDefault();
-        sneakBtn.classList.add('active');
-        this.handlers.onSneakChange(true);
+        const isTouchDevice =
+          e.pointerType === 'touch' ||
+          e.pointerType === 'pen' ||
+          window.matchMedia('(pointer: coarse)').matches;
+        if (isTouchDevice) {
+          // 移动设备：点击一次持续潜行，再点一次取消
+          this.mobileSneakActive = !this.mobileSneakActive;
+          sneakBtn.classList.toggle('active', this.mobileSneakActive);
+          renderSneakLabel(this.mobileSneakActive);
+          this.handlers.onSneakChange(this.mobileSneakActive);
+        } else {
+          // 电脑端保持原样：按住潜行，松开取消
+          mouseHoldingSneak = true;
+          sneakBtn.classList.add('active');
+          this.handlers.onSneakChange(true);
+        }
       };
       const releaseSneak = () => {
+        if (!mouseHoldingSneak) return;
+        mouseHoldingSneak = false;
         sneakBtn.classList.remove('active');
         this.handlers.onSneakChange(false);
       };
